@@ -8,7 +8,7 @@ Coding agents and test runners create and delete temp files all day. On a Mac, t
 curl -fsSLO https://raw.githubusercontent.com/chsbusch-dot/mac-scratch-volume/main/setup.sh && bash setup.sh
 ```
 
-The script is one file of plain bash. To read it first, run the curl part alone, then `bash setup.sh`. It asks for your password once, for the two root-only steps, and a second run changes only what is missing.
+The script is one file of plain bash. To read it first (see [Trust and risks](#trust-and-risks)), run the curl part alone, then `bash setup.sh`. It asks for your password once, for the two root-only steps, and a second run changes only what is missing.
 
 Then restart your Claude Code and Codex sessions. Running sessions keep their old temp folder.
 
@@ -20,6 +20,25 @@ Then restart your Claude Code and Codex sessions. Running sessions keep their ol
 4. Adds `CLAUDE_CODE_TMPDIR` and `TMPDIR` to the `env` block of `~/.claude/settings.json`, after saving a dated backup next to it.
 5. Appends a `[shell_environment_policy]` table to `~/.codex/config.toml`, setting `TMPDIR` for the commands Codex runs. If your file already has that table, the script leaves the file alone and prints the line to add.
 6. Installs the launchd job `local.mac-scratch-clean`. Every day at 04:30, or at the next wake if the Mac slept through it, it deletes Scratch files nobody changed in 7 days. It refuses to delete anything unless `/Volumes/Scratch` is its own mounted volume. The job runs `~/.local/libexec/mac-scratch-clean.sh` and logs to `~/Library/Logs/mac-scratch-clean.log`.
+
+## Trust and risks
+
+Use it at your own risk. The script comes with no warranty, as the MIT license says. Before you run it, make sure your last Time Machine backup finished.
+
+It asks for your password and edits your agent config, so read it first. Each of these limits is in the code for you to check:
+
+- No network access. The `curl` in the install line is the only download.
+- sudo runs two commands, `tmutil addexclusion -v` and `mdutil -i off`, both on the Scratch volume. The script refuses to run as root.
+- `~/.claude/settings.json` and `~/.codex/config.toml` get a dated backup copy before each edit.
+- Setup deletes none of your files. The daily job deletes only under `/Volumes/Scratch/tmp` and `/Volumes/Scratch/claude`, never crosses into another volume, and stops if Scratch is not a mounted volume. Uninstall leaves the volume in place.
+- `--check` reports and changes nothing.
+
+Reasons for caution:
+
+- Claude Code, an AI coding agent, wrote the script and its tests for my Mac (an M1 Max on macOS 27.2). The config edits and the cleanup job have automated tests under the system bash 3.2. The volume, sudo and launchd steps have run only on that one Mac, partly by hand, and the full install has not yet run end to end on a fresh machine. Intel Macs and older macOS versions are untested.
+- Apple does not document how backupd uses FSEvents. The explanation below comes from Time Machine's logs and the probe, not from Apple.
+- A long-running tool that relies on a temp file it has not changed in 7 days loses that file to the cleanup job. Raise `KEEP_DAYS` if your tools work that way.
+- Later commits to `main` change what the install line downloads. To run the exact version you reviewed, download from a commit instead: `https://raw.githubusercontent.com/chsbusch-dot/mac-scratch-volume/<commit>/setup.sh`.
 
 ## Why a separate volume fixes it
 
