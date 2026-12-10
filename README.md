@@ -35,7 +35,7 @@ It asks for your password and edits your agent config, so read it first. Each of
 
 Reasons for caution:
 
-- Claude Code, an AI coding agent, wrote the script and its tests for my Mac (an M1 Max on macOS 27.2). The config edits and the cleanup job have automated tests under the system bash 3.2. The volume, sudo and launchd steps have run only on that one Mac, partly by hand, and the full install has not yet run end to end on a fresh machine. Intel Macs and older macOS versions are untested.
+- Claude Code, an AI coding agent, wrote the script and its tests for my Mac (an M1 Max on macOS 27.2). The config edits and the cleanup job have automated tests under the system bash 3.2. The full install has run on one more Mac, where `--check` then showed every step in place. Intel Macs and older macOS versions are untested.
 - Apple does not document how backupd uses FSEvents. The explanation below comes from Time Machine's logs and the probe, not from Apple.
 - A long-running tool that relies on a temp file it has not changed in 7 days loses that file to the cleanup job. Raise `KEEP_DAYS` if your tools work that way.
 - Later commits to `main` change what the install line downloads. To run the exact version you reviewed, download from a commit instead: `https://raw.githubusercontent.com/chsbusch-dot/mac-scratch-volume/<commit>/setup.sh`.
