@@ -21,6 +21,12 @@ Then restart your Claude Code and Codex sessions. Running sessions keep their ol
 5. Appends a `[shell_environment_policy]` table to `~/.codex/config.toml`, setting `TMPDIR` for the commands Codex runs. If your file already has that table, the script leaves the file alone and prints the line to add.
 6. Installs the launchd job `local.mac-scratch-clean`. Every day at 04:30, or at the next wake if the Mac slept through it, it deletes Scratch files nobody changed in 7 days. It refuses to delete anything unless `/Volumes/Scratch` is its own mounted volume. The job runs `~/.local/libexec/mac-scratch-clean.sh` and logs to `~/Library/Logs/mac-scratch-clean.log`.
 
+### Volume root permissions
+
+Some tools check every parent of the private temp folder. On a new volume that you own, setup removes group and other write access from the volume root with `chmod go-w`. For example, `0775` becomes `0755` and `0700` stays unchanged.
+
+Setup accepts only a real mount in the startup APFS container owned by you or root. If an existing or remounted volume allows group or other writes, setup stops and leaves the permissions unchanged. Check who needs access before changing a shared volume.
+
 ## Trust and risks
 
 Use it at your own risk. The script comes with no warranty, as the MIT license says. Before you run it, make sure your last Time Machine backup finished.

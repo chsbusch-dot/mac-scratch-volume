@@ -48,9 +48,50 @@ todo() { printf '  todo  %s\n' "$*"; pending=$((pending + 1)); }
 warn() { printf '  warn  %s\n' "$*"; warned=$((warned + 1)); }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-# A mount point sits on a different device than its parent folder.
-is_mount() { [ -d "$1" ] && [ "$(stat -f %d "$1")" != "$(stat -f %d "$1/..")" ]; }
+# A mount point sits on a different device than its parent folder. Check the
+# directory first and treat either stat failure as "not a mount" (fail closed).
+is_mount() {
+  local d pd
+  [ -d "$1" ] || return 1
+  d=$(stat -f %d "$1") || return 1
+  pd=$(stat -f %d "$1/..") || return 1
+  [ "$d" != "$pd" ]
+}
 container_of() { diskutil info "$1" 2>/dev/null | awk -F': *' '/^ *APFS Container:/ {print $2; exit}'; }
+# Prints a mode as octal digits (macOS stat prints 775 for 0775).
+root_mode() {
+  local v
+  v=$(stat -f %Lp "$ROOT") || return 1
+  case $v in '' | *[!0-7]*) return 1 ;; esac
+  printf '%s\n' "$v"
+}
+
+# A root that group or others can write makes the 0700 tmp folder below it fail
+# tools that check every parent. Every mounted volume must be owned by root or
+# by the caller. A volume added by this run is narrowed with chmod go-w when the
+# caller owns it; any other group/other-writable root is reported and stops.
+check_root_mode() {
+  local owner perm me orig
+  owner=$(stat -f %u "$ROOT") || die "could not read the owner of $ROOT"
+  me=$(id -u)
+  if [ "$owner" != 0 ] && [ "$owner" != "$me" ]; then
+    die "$ROOT is owned by uid $owner, not by root and not by you; review who owns this volume before using it"
+  fi
+  perm=$(root_mode) || die "could not read the mode of $ROOT"
+  [ $(( 8#$perm & 8#0022 )) -eq 0 ] && return 0
+  if [ "$1" != created ]; then
+    die "$ROOT is writable by group or others (mode $perm), which breaks the 0700 tmp folder; review who owns $ROOT and, only if it is a dedicated volume, run: chmod go-w $ROOT"
+  fi
+  if [ "$owner" != "$me" ]; then
+    die "new volume $ROOT is writable by group or others (mode $perm) but is owned by root, not by you; fix its owner or mode, then rerun"
+  fi
+  orig=$perm
+  chmod go-w "$ROOT" || die "could not remove group and other write access from $ROOT"
+  perm=$(root_mode) || die "could not read the mode of $ROOT after chmod"
+  [ $(( 8#$perm & 8#0022 )) -eq 0 ] || die "$ROOT is still writable by group or others after chmod (mode $perm)"
+  did "restricted $ROOT from mode $orig to $perm so the 0700 tmp folder works"
+}
+
 tm_excluded() { case $(tmutil isexcluded "$1" 2>/dev/null) in '[Excluded]'*) return 0 ;; esac; return 1; }
 spotlight_off() { case $(mdutil -s "$1" 2>/dev/null) in *'Indexing disabled'*) return 0 ;; esac; return 1; }
 
@@ -59,15 +100,17 @@ preflight() {
   [ "$(id -u)" != 0 ] || die "run it as your own user, not with sudo; it asks for sudo when it needs it"
   case $VOLUME_NAME in '' | *[!A-Za-z0-9._-]*) die "VOLUME_NAME may use letters, digits, dot, dash and underscore only" ;; esac
   case $KEEP_DAYS in '' | *[!0-9]*) die "KEEP_DAYS must be a whole number of days" ;; esac
+  case $VOLUME_NAME in . | ..) die "VOLUME_NAME must not be . or .." ;; esac
   case $HOME in *[\&\<\>]*) die "your home path contains &, < or >, which the launchd plist cannot hold as written" ;; esac
 }
 
 # 1. The volume: in the same APFS container as the Data volume, so it shares free
 #    space and mounts at login without a password.
 step_volume() {
-  local data_ct ct
+  local data_ct ct created=0
   data_ct=$(container_of /System/Volumes/Data)
   [ -n "$data_ct" ] || die "could not find the APFS container of the Data volume"
+  [ ! -L "$ROOT" ] || die "$ROOT is a symlink, not a mounted volume; pick another VOLUME_NAME"
   if ! is_mount "$ROOT"; then
     [ ! -e "$ROOT" ] || die "$ROOT exists but is not a mounted volume; move it away or pick another VOLUME_NAME"
     if [ "$mode" = check ]; then
@@ -78,13 +121,17 @@ step_volume() {
       did "mounted the existing volume $VOLUME_NAME"
     else
       diskutil apfs addVolume "$data_ct" APFS "$VOLUME_NAME" >/dev/null || die "diskutil apfs addVolume failed"
+      created=1
       did "created APFS volume $VOLUME_NAME in $data_ct"
     fi
+    [ ! -L "$ROOT" ] || die "$ROOT is a symlink, not a mounted volume; pick another VOLUME_NAME"
     is_mount "$ROOT" || die "$ROOT did not mount"
   fi
+  [ -d "$ROOT" ] || die "$ROOT is not a directory; pick another VOLUME_NAME"
   ct=$(container_of "$ROOT")
   [ "$ct" = "$data_ct" ] || die "$ROOT is in ${ct:-no APFS container}, not in the startup container $data_ct; pick another VOLUME_NAME"
   ok "$ROOT is an APFS volume in $data_ct"
+  if [ "$created" = 1 ]; then check_root_mode created; else check_root_mode existing; fi
 }
 
 # 2. The two temp folders, each with a Time Machine exclusion that needs no root.
